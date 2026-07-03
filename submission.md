@@ -75,3 +75,15 @@ The sharer can later call `GET /users/<id>/notifications` → `notification_serv
 **Root cause:** Python's `datetime.weekday()` returns 6 for Sunday. When `update_listening_streak()` ran on a Sunday, `today.weekday() != 6` evaluated to `False`, making the entire `elif` condition `False`. Execution fell through to `else: user.listening_streak = 1`, resetting the streak to 1 even when the user had listened the day before. The bug manifested specifically on Sundays regardless of the user's actual listening history.
 
 **Fix and side-effect check:** Removed `and today.weekday() != 6` from the `elif` condition. Whether today is Sunday is irrelevant to whether yesterday was the last listening day. Checked the `days_since_last == 0` (already listened today, no change) and `else` (gap in listening, reset to 1) branches — neither involves `weekday()` and both remain correct.
+
+---
+
+### Issue #2 — Friends Listening Now shows people from yesterday
+
+**How I reproduced it:** Using the seeded data, a friend's listening event from the previous day still appeared in the "listening now" feed. The response returned that friend even though they hadn't listened recently.
+
+**How I found the root cause:** Followed `GET /feed/<user_id>/listening-now` → `feed_service.get_friends_listening_now()`. The function filters `ListeningEvent` rows by `listened_at >= cutoff`, where `cutoff = datetime.now(timezone.utc) - RECENT_THRESHOLD`. Traced `RECENT_THRESHOLD` to its definition at the top of the file: `timedelta(hours=24)`.
+
+**Root cause:** A 24-hour recency window is too wide for a "listening now" feature. Someone who listened at 2pm yesterday still passes the cutoff at 1pm today, 23 hours later. The feature is named "Friends Listening Now" but the threshold included the entire previous day.
+
+**Fix and side-effect check:** Changed `RECENT_THRESHOLD` to `timedelta(hours=1)`. Checked that `get_activity_feed()` — the other function in the same file — does not use `RECENT_THRESHOLD` at all. It takes a `limit` parameter and returns the N most recent events from friends with no time filter. Changing the constant has no effect on that function.
