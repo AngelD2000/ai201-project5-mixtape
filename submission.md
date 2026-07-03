@@ -2,6 +2,16 @@
 
 ---
 
+## AI Usage
+
+I used Claude Code (Claude Sonnet 4.6) throughout this project for codebase orientation and debugging assistance.
+
+**Use 1 — Codebase orientation:** Before touching any bug, I used Claude to explain what each service module was responsible for and what its main functions returned. This helped me understand why `notification_service.py` owns both `rate_song()` and `add_to_playlist()` — because those actions exist primarily to trigger notifications — and how the routes layer relates to the services layer.
+
+**Use 2 — Root cause verification for Bug 1:** I had narrowed the problem to the `elif` branch in `update_listening_streak()` and noticed `today.weekday() != 6` but wasn't certain what value `weekday()` returned for Sunday. I asked Claude to confirm Python's `weekday()` convention (0 = Monday, 6 = Sunday), then verified the interpretation myself by checking the failing test in `test_streaks.py` before making the fix.
+
+---
+
 ## Codebase Map
 
 ### Main Files
