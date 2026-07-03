@@ -1,0 +1,63 @@
+# Mixtape — Project 5 Submission
+
+---
+
+## Codebase Map
+
+### Main Files
+
+**`app.py`**
+Flask app factory. `create_app()` initializes SQLAlchemy, applies config (supports an override dict for testing), and registers four blueprints at their URL prefixes: `/songs`, `/playlists`, `/users`, `/feed`. The factory pattern is what allows tests to spin up isolated in-memory SQLite instances without affecting each other.
+
+**`models.py`**
+Defines seven SQLAlchemy models and three association tables:
+
+- `User` — has a `listening_streak` int and `last_listened_at` datetime stored directly on the row; no separate streak table.
+- `Song` — has a `shared_by` FK back to User. Tags are many-to-many through `song_tags`.
+- `Tag` — simple lookup table, name is unique.
+- `Rating` — join between User and Song with a `score` int (1–5). A `UniqueConstraint` on `(user_id, song_id)` enforces one rating per user per song.
+- `Playlist` — has an `is_collaborative` flag. Songs are linked through `playlist_entries`.
+- `Notification` — stores a `notification_type` string, a human-readable `body`, and a `read` boolean.
+- `ListeningEvent` — an append-only log of every listen action with a `listened_at` timestamp.
+
+The `playlist_entries` association table is worth noting: unlike `song_tags` (a plain many-to-many), it has a `position` integer column that gives songs an explicit order within a playlist. This is why `get_playlist_songs()` queries `playlist_entries` directly rather than using the ORM relationship.
+
+The `friendships` table is a self-referential many-to-many on User. Friendships are stored as directed pairs but queried symmetrically via the `primaryjoin`/`secondaryjoin` relationship on the User model.
+
+**`routes/`** — Four Blueprint files, one per domain area:
+
+- `songs.py` — search, song detail, rate (`POST /<id>/rate`), listen (`POST /<id>/listen`)
+- `playlists.py` — create playlist, get playlist detail, get songs in playlist, add song to playlist
+- `users.py` — user profile, streak lookup, notifications (list + mark-as-read)
+- `feed.py` — friends listening now, activity feed
+
+**`services/`** — All business logic lives here. Routes parse and validate input, call a service function, and return the result as JSON. Services own every database write and every business rule.
+
+- `streak_service.py` — `record_listening_event()` logs a listen and delegates to `update_listening_streak()`, which encodes all the streak rules: no change if already listened today, increment if yesterday, reset to 1 if gap.
+- `feed_service.py` — `get_friends_listening_now()` filters listening events by a recency threshold and deduplicates to one entry per friend (most recent). `get_activity_feed()` is separate and returns the N most recent events from friends with no time filter.
+- `search_service.py` — `search_songs()` does a case-insensitive `ilike` match against title and artist with an outer join on `song_tags`.
+- `notification_service.py` — owns `create_notification()` but also owns `add_to_playlist()` and `rate_song()`. These actions live here (rather than in playlist or song services) because their primary side effect is creating a notification.
+- `playlist_service.py` — `get_playlist_songs()` queries `playlist_entries` directly and orders by `position` ascending to return songs in the order they were placed in the playlist.
+
+---
+
+### Data Flow — A Friend Rates Your Song
+
+1. Friend sends `POST /songs/<song_id>/rate` with `{user_id, score}` in the request body.
+2. `routes/songs.py → rate()` parses the JSON, validates that both fields are present, and calls `notification_service.rate_song(user_id, song_id, int(score))`.
+3. `rate_song()` validates the score is in range (1–5), fetches the `Song` and the `User` (rater) from the database.
+4. It checks for an existing `Rating` row using a filter on `(user_id, song_id)`. If one exists, it updates the score. If not, it creates a new `Rating`, then fetches the original sharer and calls `create_notification()` for them — unless the rater is the sharer.
+5. `create_notification()` inserts a `Notification` row for the sharer with `notification_type="song_rated"` and a human-readable body.
+6. The route returns the `Rating` dict with a 201 status.
+
+The sharer can later call `GET /users/<id>/notifications` → `notification_service.get_notifications()` to see the notification, and `POST /users/notifications/<id>/read` to mark it read.
+
+---
+
+### Patterns
+
+**Routes are thin.** Every route function does three things: parse the request, call a service, return JSON. No query logic or business rules appear in `routes/`.
+
+**Notification-triggering actions live in `notification_service.py`.** `add_to_playlist()` and `rate_song()` are defined there rather than in their "natural" service files. This keeps notification creation co-located with the action that triggers it.
+
+**The listening event log is append-only.** There's no update path for `ListeningEvent`. Streaks and feed data are computed from this log at read time rather than stored separately (except for `listening_streak` and `last_listened_at` on `User`, which are cached denormalizations updated on each listen).
