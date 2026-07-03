@@ -99,3 +99,15 @@ The sharer can later call `GET /users/<id>/notifications` → `notification_serv
 **Root cause:** The `rate_song()` function was missing the notification creation step entirely. The `add_to_playlist()` function established the correct pattern; `rate_song()` simply didn't follow it.
 
 **Fix and side-effect check:** Added a `create_notification()` call inside the `else` branch of `rate_song()` — the branch that handles new ratings only. Guarded by a check that the rater is not the same user as the sharer, matching the same guard in `add_to_playlist()`. The re-rating path (`if existing:`) intentionally does not send a second notification — updating a score is not a new event for the sharer. `get_notifications()` and `mark_as_read()` are read paths and are unaffected.
+
+---
+
+### Issue #5 — The last song in a playlist never shows up
+
+**How I reproduced it:** Created a playlist with three songs via the seeded data and called `GET /playlists/<id>/songs`. Only two songs were returned — the last one by position was always missing regardless of how many songs the playlist had.
+
+**How I found the root cause:** Went to `playlist_service.get_playlist_songs()`. The query looked correct — it joined on `playlist_entries`, filtered by playlist ID, and ordered by `position` ascending. The return statement was the problem: `return [song.to_dict() for song in songs[:-1]]`.
+
+**Root cause:** Python's `[:-1]` slice means "all elements except the last one." Every call to `get_playlist_songs()` silently dropped the final song in the ordered list. A playlist with N songs always returned N-1 songs.
+
+**Fix and side-effect check:** Changed `songs[:-1]` to `songs`. The query and ordering logic are unchanged. `get_playlist()` (returns playlist metadata only, no song list) and `get_user_playlists()` (returns playlist dicts without song contents) are separate functions and unaffected.
