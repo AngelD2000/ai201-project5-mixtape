@@ -87,3 +87,15 @@ The sharer can later call `GET /users/<id>/notifications` → `notification_serv
 **Root cause:** A 24-hour recency window is too wide for a "listening now" feature. Someone who listened at 2pm yesterday still passes the cutoff at 1pm today, 23 hours later. The feature is named "Friends Listening Now" but the threshold included the entire previous day.
 
 **Fix and side-effect check:** Changed `RECENT_THRESHOLD` to `timedelta(hours=1)`. Checked that `get_activity_feed()` — the other function in the same file — does not use `RECENT_THRESHOLD` at all. It takes a `limit` parameter and returns the N most recent events from friends with no time filter. Changing the constant has no effect on that function.
+
+---
+
+### Issue #4 — I got notified when a friend added my song to a playlist but not when they rated it
+
+**How I reproduced it:** Used the seeded data to rate a song shared by a different user via `POST /songs/<id>/rate`, then checked that user's notifications via `GET /users/<id>/notifications`. No notification appeared.
+
+**How I found the root cause:** Opened `notification_service.py` and compared `add_to_playlist()` and `rate_song()` side by side. `add_to_playlist()` calls `create_notification()` for the song's sharer after adding the song. `rate_song()` had no equivalent call anywhere — it created the `Rating` record and committed, but the function ended without notifying anyone.
+
+**Root cause:** The `rate_song()` function was missing the notification creation step entirely. The `add_to_playlist()` function established the correct pattern; `rate_song()` simply didn't follow it.
+
+**Fix and side-effect check:** Added a `create_notification()` call inside the `else` branch of `rate_song()` — the branch that handles new ratings only. Guarded by a check that the rater is not the same user as the sharer, matching the same guard in `add_to_playlist()`. The re-rating path (`if existing:`) intentionally does not send a second notification — updating a score is not a new event for the sharer. `get_notifications()` and `mark_as_read()` are read paths and are unaffected.
