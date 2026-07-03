@@ -61,3 +61,17 @@ The sharer can later call `GET /users/<id>/notifications` → `notification_serv
 **Notification-triggering actions live in `notification_service.py`.** `add_to_playlist()` and `rate_song()` are defined there rather than in their "natural" service files. This keeps notification creation co-located with the action that triggers it.
 
 **The listening event log is append-only.** There's no update path for `ListeningEvent`. Streaks and feed data are computed from this log at read time rather than stored separately (except for `listening_streak` and `last_listened_at` on `User`, which are cached denormalizations updated on each listen).
+
+---
+
+## Bug Fix Log
+
+### Issue #1 — My listening streak keeps resetting
+
+**How I reproduced it:** Ran `pytest tests/test_streaks.py` and saw the test for a user listening on consecutive days including a Sunday fail — the streak reset to 1 instead of incrementing.
+
+**How I found the root cause:** Followed `POST /songs/<id>/listen` → `record_listening_event()` in `streak_service.py` → `update_listening_streak()`. The `elif` branch that increments the streak had a compound condition. I read both parts: `days_since_last == 1` checks for consecutive days, which is correct. The second part — `today.weekday() != 6` — had nothing to do with whether listening was consecutive, which made it suspicious. I confirmed with Claude that Python's `weekday()` returns 6 for Sunday, then verified by checking the failing test.
+
+**Root cause:** Python's `datetime.weekday()` returns 6 for Sunday. When `update_listening_streak()` ran on a Sunday, `today.weekday() != 6` evaluated to `False`, making the entire `elif` condition `False`. Execution fell through to `else: user.listening_streak = 1`, resetting the streak to 1 even when the user had listened the day before. The bug manifested specifically on Sundays regardless of the user's actual listening history.
+
+**Fix and side-effect check:** Removed `and today.weekday() != 6` from the `elif` condition. Whether today is Sunday is irrelevant to whether yesterday was the last listening day. Checked the `days_since_last == 0` (already listened today, no change) and `else` (gap in listening, reset to 1) branches — neither involves `weekday()` and both remain correct.
