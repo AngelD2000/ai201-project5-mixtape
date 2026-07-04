@@ -121,3 +121,17 @@ The sharer can later call `GET /users/<id>/notifications` → `notification_serv
 **Root cause:** Python's `[:-1]` slice means "all elements except the last one." Every call to `get_playlist_songs()` silently dropped the final song in the ordered list. A playlist with N songs always returned N-1 songs.
 
 **Fix and side-effect check:** Changed `songs[:-1]` to `songs`. The query and ordering logic are unchanged. `get_playlist()` (returns playlist metadata only, no song list) and `get_user_playlists()` (returns playlist dicts without song contents) are separate functions and unaffected.
+
+---
+
+## Regression Tests
+
+Two tests were written that would have caught the bugs before the fixes were introduced.
+
+**`tests/test_feed.py` — `test_friend_listening_two_hours_ago_does_not_appear`**
+
+This test creates a listening event timestamped 2 hours ago and asserts that the friend does not appear in the "Friends Listening Now" feed. Against the buggy code (`RECENT_THRESHOLD = timedelta(hours=24)`), a 2-hour-old event passes the cutoff check (`listened_at >= cutoff`), so the friend would appear and the assertion `bob_id not in friend_ids` would fail. With the fix (`timedelta(hours=1)`), a 2-hour-old event is correctly excluded.
+
+**`tests/test_notifications.py` — `test_rating_a_song_notifies_the_sharer`**
+
+This test calls `rate_song()` with a rater and a song shared by a different user, then asserts that a `"song_rated"` notification exists for the sharer. Against the buggy code, `rate_song()` created the `Rating` record but never called `create_notification()`, so `get_notifications()` returned an empty list and the assertion `"song_rated" in types` would fail. With the fix, the notification is created and the test passes.
